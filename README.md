@@ -30,8 +30,11 @@ All prompts are in `docs/PROMPTS.md`.
 | `ralph/PROMPT_improve.md` | Improvement loop: suggest → review → test → implement | — |
 | `ralph/tasks/*.json` | One file per feature: its stories and their status | Planning + that feature's loop |
 | `ralph/progress/*.md` | One append-only log per feature | That feature's loop |
-| `ralph/ralph.sh` | Loop script (terminal option) | — |
-| `.claude/settings.json` | Guardrails: what agents may and may not run | Kickoff adds your test commands |
+| `ralph/ralph.sh` | Loop script (terminal option) — checks every round itself | — |
+| `ralph/harness.conf` | Loop settings: test command, time limits, which files are tests | You + interactive sessions |
+| `ralph/hooks/` | Edit guard: stops loops editing files they mustn't touch | — |
+| `ralph/tests/test-harness.sh` | Self-test for the loop script and edit guard | — |
+| `.claude/settings.json` | Guardrails: what agents may and may not run, plus the edit guard hook | Kickoff adds your test commands |
 | `.gitignore` / `.env.example` | Keep secrets out of git | — |
 
 Each feature has its own task file and progress log, so parallel loops never edit the same file.
@@ -51,6 +54,7 @@ Don't copy the template over a project that already has filled-in documents — 
 
 ## Safety checklist for loops
 - Always set a round limit.
+- For unattended runs use the loop script (Option B): it runs the tests itself after every round and stops on anything suspicious. Set `TEST_CMD` in `ralph/harness.conf` first.
 - Run unattended loops in cloud sessions or another disposable environment — never with "skip all permissions" on your own computer.
 - Test keys and fake data only; no production secrets, no deploy access.
 - Only run loops in parallel when their work zones don't overlap.

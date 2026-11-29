@@ -54,7 +54,8 @@ Rules for this session:
    - Copy the template's `ralph/` folder and `docs/PROMPTS.md`. Make `ralph/ralph.sh` executable. Don't copy the template's `README.md` or `docs/MIGRATION.md`.
    - `.gitignore`: add the template's lines that are missing. First check each new line against the files already in git. If a line would match an existing file (for example a committed `build/` folder or database file), don't add it and tell me.
    - `.env.example`: keep the existing one; create it from the template if missing. Placeholder values only.
-   - `.claude/settings.json`: if missing, copy the template's. If it exists, keep every existing rule and add the template's `allow` and `deny` rules that are missing. Then add this project's real install, test and lint commands to `allow`. If an existing allow rule clashes with a template deny rule, keep both and tell me.
+   - `.claude/settings.json`: if missing, copy the template's. If it exists, keep every existing rule and add the template's `allow` and `deny` rules that are missing. Also add the template's `hooks` section (the edit guard) if it's missing. Then add this project's real install, test and lint commands to `allow`. If an existing allow rule clashes with a template deny rule, keep both and tell me.
+   - `ralph/harness.conf`: set `TEST_CMD` to this project's real "run all tests" command, and check that `TEST_FILE_PATTERNS` matches where this project keeps its tests.
 
 5. Check your own work. Run the full test suite again — the result must match step 2. Compare the branch with `main` and confirm no application code, test or dependency file changed.
 
@@ -86,7 +87,7 @@ Answer Claude's questions, then merge.
 Every loop round starts by running the tests, so this has to exist first. In a new session:
 
 ```text
-This project has no working test command. Recommend the simplest standard test tool for this stack, explain why in plain language, and wait for my OK. Then, on a branch: install it, add one small test that proves the app's most basic function works, add the test command to `CLAUDE.md` and to the `allow` list in `.claude/settings.json`, log the choice in `docs/DECISIONS.md`, tick F0.3 in `docs/SPEC.md`, and set F0 to `merged` in `PLAN.md`. Run the tests and open a pull request.
+This project has no working test command. Recommend the simplest standard test tool for this stack, explain why in plain language, and wait for my OK. Then, on a branch: install it, add one small test that proves the app's most basic function works, add the test command to `CLAUDE.md`, to the `allow` list in `.claude/settings.json` and to `TEST_CMD` in `ralph/harness.conf`, log the choice in `docs/DECISIONS.md`, tick F0.3 in `docs/SPEC.md`, and set F0 to `merged` in `PLAN.md`. Run the tests and open a pull request.
 ```
 
 Review and merge it.

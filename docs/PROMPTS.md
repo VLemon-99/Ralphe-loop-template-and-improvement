@@ -11,7 +11,7 @@ Once per project, in plan mode.
 
 > Here's my rough idea: [paste your few lines].
 >
-> Before writing anything, interview me: ask the questions you need to remove ambiguity (one numbered batch, plain language). Then fill in `docs/SPEC.md` — features with IDs, acceptance criteria that an automated test can check, an F0 walking skeleton, and an "Out of scope" list. Fill in `docs/ARCHITECTURE.md`, including work zones and shared files. Recommend a simple tech stack, explain why in plain language, and log it in `docs/DECISIONS.md`. Fill in the stack and commands in `CLAUDE.md`, and add the install, test and lint commands to the `allow` list in `.claude/settings.json` so loops can run them. Don't write application code yet.
+> Before writing anything, interview me: ask the questions you need to remove ambiguity (one numbered batch, plain language). Then fill in `docs/SPEC.md` — features with IDs, acceptance criteria that an automated test can check, an F0 walking skeleton, and an "Out of scope" list. Fill in `docs/ARCHITECTURE.md`, including work zones and shared files. Recommend a simple tech stack, explain why in plain language, and log it in `docs/DECISIONS.md`. Fill in the stack and commands in `CLAUDE.md`, and add the install, test and lint commands to the `allow` list in `.claude/settings.json` so loops can run them. Set `TEST_CMD` in `ralph/harness.conf` to the same "run all tests" command and make sure `TEST_FILE_PATTERNS` there matches where tests will live. Don't write application code yet.
 
 ---
 
@@ -37,7 +37,7 @@ One loop per feature, each on its own branch. Only run loops in parallel if thei
 ```
 /ralph-loop "Follow ralph/PROMPT_build.md exactly. Task file: ralph/tasks/F1-csv-upload.json" --completion-promise "RALPH_COMPLETE" --max-iterations 15
 ```
-Stop it any time with `/cancel-ralph`. Note: the plugin repeats the prompt inside one session, so context builds up over rounds — keep the round limit modest and run one feature per session.
+Stop it any time with `/cancel-ralph`. Note: the plugin repeats the prompt inside one session, so context builds up over rounds — keep the round limit modest and run one feature per session. The edit guard (which blocks edits to planning docs, settings and other features' files) works here too, but the after-round checks below don't — so supervise plugin loops, or use Option B when you're away.
 
 **Option B — the loop script (true fresh start every round; needs a terminal).**
 
@@ -45,6 +45,15 @@ Stop it any time with `/cancel-ralph`. Note: the plugin repeats the prompt insid
 ./ralph/ralph.sh ralph/tasks/F1-csv-upload.json 15
 ```
 Run it in a disposable environment, not on a computer with personal files. Logs go to `ralph/logs/`.
+
+This is the option to use **when you're away**. After every round the script checks the work itself instead of trusting the agent's report, and stops the loop if anything is off:
+- runs the full test suite (`TEST_CMD` in `ralph/harness.conf`)
+- no existing test was deleted, had lines removed, or was switched off (skip/only markers)
+- no protected file changed (planning docs, settings, harness files, other features' files)
+- the round committed its work and left nothing uncommitted, on the right branch
+- the round finished within its time limit (default 45 minutes), and rounds keep producing commits (stops after 2 empty rounds)
+
+When it stops, the last lines of the output say why ("LOOP STOPPED — …"). It never undoes anything — you or a review session decide. Settings (time limits, which files count as tests) are in `ralph/harness.conf`. To check the harness itself works, ask Claude Code to run `bash ralph/tests/test-harness.sh`.
 
 **Round limit rule of thumb:** number of stories × 1.5, rounded up. Always set one.
 
