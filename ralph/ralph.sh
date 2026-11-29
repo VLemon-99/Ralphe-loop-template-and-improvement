@@ -21,10 +21,12 @@
 #   - no protected file changed (planning docs, settings, other features' files)
 #   - the round committed its work and left nothing uncommitted
 #   - the round finished within its time limit, and rounds keep making commits
+# If a round ends because of a usage limit, the script waits and tries again
+# (waiting doesn't use up rounds).
 #
 # Exit codes: 0 complete · 1 round limit reached · 2 round ended too quickly
 #             3 a safety check failed · 4 no progress · 5 round timed out
-#             6 could not start
+#             6 could not start · 7 usage limit didn't lift in time
 
 set -uo pipefail
 
@@ -33,7 +35,11 @@ MAX_ROUNDS="${2:-15}"
 PROMPT_FILE="${3:-ralph/PROMPT_build.md}"
 EXTRA="${4:-}"
 
-fail_start() { echo "Can't start: $1"; exit 6; }
+fail_start() {
+  echo "Can't start: $1"
+  [[ -z "${RALPH_RESULT_FILE:-}" ]] || printf 'exit=6\nreason=could not start: %s\n' "$1" > "$RALPH_RESULT_FILE"
+  exit 6
+}
 
 [[ -n "$TASK_FILE" ]] || { echo "Usage: ./ralph/ralph.sh ralph/tasks/<name>.json [max-rounds] [prompt-file] [extra settings]"; exit 6; }
 [[ -f "$PROMPT_FILE" ]] || fail_start "prompt file not found: '${PROMPT_FILE}'"
@@ -49,18 +55,10 @@ git rev-parse --is-inside-work-tree >/dev/null 2>&1 || fail_start "run this from
 source ralph/harness.conf
 # shellcheck source=hooks/protected.sh
 source ralph/hooks/protected.sh || fail_start "ralph/hooks/protected.sh is missing."
+# shellcheck source=lib.sh
+source ralph/lib.sh || fail_start "ralph/lib.sh is missing."
 [[ -n "${TEST_CMD:-}" ]] || fail_start "no test command set. Put your 'run all tests' command in TEST_CMD in ralph/harness.conf (the same one as in CLAUDE.md)."
 [[ -z "$(uncommitted)" ]] || fail_start "there are uncommitted changes. Commit or discard them first, so each round's work can be checked on its own."
-
-# Uncommitted changes, ignoring the harness's own log folder.
-uncommitted() { git status --porcelain -- . ':(exclude)ralph/logs'; }
-
-TIMEOUT_TOOL=""
-for t in timeout gtimeout; do command -v "$t" >/dev/null 2>&1 && { TIMEOUT_TOOL="$t"; break; }; done
-with_limit() { # with_limit <minutes> <command...>
-  local minutes="$1"; shift
-  if [[ -n "$TIMEOUT_TOOL" ]]; then "$TIMEOUT_TOOL" --kill-after=60 "${minutes}m" "$@"; else "$@"; fi
-}
 
 mkdir -p ralph/logs
 NAME="$(basename "$TASK_FILE" .json)"
@@ -70,11 +68,30 @@ TEST_OUT="$(mktemp)"
 trap 'rm -f "$ROUND_OUT" "$TEST_OUT"' EXIT
 
 say() { echo "$*" | tee -a "$LOG"; }
+
+# For ralph/away.sh: if RALPH_RESULT_FILE is set, leave a short result there.
+ROUNDS_USED=0
+TESTS_AT_END="not checked"
+PROBLEMS=()
+record_result() { # record_result <exit code> <reason>
+  [[ -n "${RALPH_RESULT_FILE:-}" ]] || return 0
+  {
+    echo "exit=$1"
+    echo "reason=$2"
+    echo "rounds=${ROUNDS_USED}"
+    echo "tests=${TESTS_AT_END}"
+    echo "branch=${BRANCH:-}"
+    echo "log=${LOG}"
+    local p
+    for p in ${PROBLEMS[@]+"${PROBLEMS[@]}"}; do echo "problem=${p%%$'\n'*}"; done
+  } > "$RALPH_RESULT_FILE"
+}
 stop() { # stop <exit code> <reason...>
   local code="$1"; shift
   say ""
   say "LOOP STOPPED — $*"
   say "Task file: ${TASK_FILE} · Full log: ${LOG}"
+  record_result "$code" "$*"
   exit "$code"
 }
 
@@ -83,18 +100,10 @@ stop() { # stop <exit code> <reason...>
 # --- Get on the right branch before the first round -------------------------
 # The task file names the branch. If it's missing (new improvement run), use
 # ralph/<task name in lower case>. A cloud session's own branch is kept.
-task_branch() {
-  [[ -f "$TASK_FILE" ]] || return 0
-  if command -v jq >/dev/null 2>&1; then
-    jq -r '.branch // empty' "$TASK_FILE" 2>/dev/null
-  else
-    sed -n 's/^[[:space:]]*"branch"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$TASK_FILE" | head -1
-  fi
-}
-WANT_BRANCH="$(task_branch)"
-[[ -n "$WANT_BRANCH" ]] || WANT_BRANCH="ralph/$(echo "$NAME" | tr '[:upper:]' '[:lower:]')"
+WANT_BRANCH="$(task_branch "$TASK_FILE")"
 CURRENT="$(git branch --show-current)"
-if [[ "$CURRENT" != "$WANT_BRANCH" ]]; then
+# (ralph/away.sh sets RALPH_STAY_ON_BRANCH=1 because it picks the branch itself.)
+if [[ "$CURRENT" != "$WANT_BRANCH" && "${RALPH_STAY_ON_BRANCH:-}" != "1" ]]; then
   if git show-ref --verify --quiet "refs/heads/$WANT_BRANCH"; then
     git switch -q "$WANT_BRANCH" || fail_start "could not switch to branch $WANT_BRANCH."
   elif [[ "$CURRENT" == "main" || "$CURRENT" == "master" ]]; then
@@ -143,12 +152,16 @@ check_round() {
     fi
   done < <(git diff --name-status --no-renames "$start" HEAD)
 
-  if ! run_tests; then
+  if run_tests; then
+    TESTS_AT_END="pass"
+  else
+    TESTS_AT_END="FAIL"
     problems+=("The test suite fails (checked by the harness with: $TEST_CMD). Last lines:")
     problems+=("$(tail -15 "$TEST_OUT")")
   fi
 
   ((${#problems[@]} == 0)) && return 0
+  PROBLEMS=("${problems[@]}")
   local p
   for p in "${problems[@]}"; do say "  - $p"; done
   return 1
@@ -163,7 +176,9 @@ else
 fi
 
 STALLED=0
+LIMIT_WAITS=0
 for ((i = 1; i <= MAX_ROUNDS; i++)); do
+  ROUNDS_USED=$i
   say "=== Round ${i}/${MAX_ROUNDS} — $(date '+%Y-%m-%d %H:%M') ==="
   START_COMMIT="$(git rev-parse HEAD)"
   START=$(date +%s)
@@ -178,10 +193,32 @@ for ((i = 1; i <= MAX_ROUNDS; i++)); do
     stop 5 "round ${i} hit its ${ROUND_TIMEOUT_MINUTES}-minute time limit and was cut off. Check for half-finished work with 'git status'."
   fi
 
-  # A round that ends within seconds usually means a usage limit or an error,
+  QUICK=0
+  (( $(date +%s) - START < MIN_ROUND_SECONDS )) && QUICK=1
+
+  # Usage limit: the round failed or ended within seconds, and the output
+  # mentions a limit. Wait and retry; waiting doesn't use up a round.
+  if [[ "$ROUND_STATUS" != "0" || "$QUICK" == "1" ]] && grep -Eiq "$LIMIT_PATTERN" "$ROUND_OUT"; then
+    [[ -z "$(uncommitted)" ]] ||
+      stop 3 "round ${i} hit a usage limit part-way and left uncommitted work. Check it with 'git status' before restarting."
+    if [[ "$(git rev-parse HEAD)" != "$START_COMMIT" ]]; then
+      say "--- Harness checks for the work round ${i} committed before the limit ---"
+      check_round "$START_COMMIT" || stop 3 "round ${i} failed the harness checks above."
+    fi
+    LIMIT_WAITS=$((LIMIT_WAITS + 1))
+    if ((LIMIT_WAITS > MAX_LIMIT_WAITS)); then
+      stop 7 "still hitting a usage limit after ${MAX_LIMIT_WAITS} waits of ${LIMIT_WAIT_MINUTES} minutes."
+    fi
+    say "Usage limit reached. Waiting ${LIMIT_WAIT_MINUTES} minutes, then retrying (wait ${LIMIT_WAITS} of ${MAX_LIMIT_WAITS})."
+    sleep_minutes "$LIMIT_WAIT_MINUTES"
+    i=$((i - 1))
+    continue
+  fi
+
+  # A round that ends within seconds for another reason is usually an error,
   # not real work — stop instead of burning through the remaining rounds.
-  if (( $(date +%s) - START < MIN_ROUND_SECONDS )); then
-    stop 2 "round ${i} ended too quickly (usage limit or error?)."
+  if [[ "$QUICK" == "1" ]]; then
+    stop 2 "round ${i} ended too quickly (an error? see the log)."
   fi
 
   say "--- Harness checks for round ${i} ---"
@@ -192,6 +229,7 @@ for ((i = 1; i <= MAX_ROUNDS; i++)); do
 
   if grep -q "<promise>RALPH_COMPLETE</promise>" "$ROUND_OUT"; then
     say "Done after ${i} rounds. Check the pull request and any blocked stories in ${TASK_FILE}."
+    record_result 0 "complete"
     exit 0
   fi
 

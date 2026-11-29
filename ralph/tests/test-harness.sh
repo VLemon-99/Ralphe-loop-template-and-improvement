@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# Self-test for the loop harness. Builds a throwaway project in a temp folder,
+# Self-test for the loop harness. Builds throwaway projects in a temp folder,
 # replaces Claude with a fake that acts out a scenario (good round, weakened
-# test, protected file, hang, ...) and checks that ralph.sh reacts correctly.
-# Also checks the edit guard hook directly. Touches nothing in your project.
+# test, protected file, hang, usage limit, ...) and checks that ralph.sh and
+# away.sh react correctly. Also checks the edit guard hook directly.
+# Touches nothing in your project.
 #
 # Run from the repo's top folder:   bash ralph/tests/test-harness.sh
 
@@ -10,19 +11,39 @@ set -uo pipefail
 
 HERE="$(cd "$(dirname "$0")/../.." && pwd)"
 WORK="$(mktemp -d)"
+[[ -n "$WORK" && -d "$WORK" ]] || { echo "Could not make a temp folder."; exit 1; }
 trap 'rm -rf "$WORK"' EXIT
 PASS=0; FAIL=0
 ok()  { echo "  ok   — $1"; PASS=$((PASS + 1)); }
 bad() { echo "  FAIL — $1"; FAIL=$((FAIL + 1)); }
+command -v jq >/dev/null 2>&1 || { echo "These tests need 'jq'."; exit 1; }
 
-# --- A fake 'claude' that acts out $FAKE_SCENARIO -----------------------------
+# --- A fake 'claude' that acts out a scenario --------------------------------
+# Scenario: $FAKE_SCENARIO, or per task via FAKE_PLAN="F1-demo=stall F2-next=finish".
+# When asked to review, it answers with $FAKE_VERDICT.
 mkdir -p "$WORK/bin"
-cat > "$WORK/bin/claude" <<'EOF'
+export FAKE_STATE="$WORK"
+cat > "$WORK/bin/claude" <<'FAKE'
 #!/usr/bin/env bash
+PROMPT="$2"
+TASK="$(echo "$PROMPT" | grep -oE 'ralph/tasks/[A-Za-z0-9._-]+\.json' | head -1)"
+NAME="$(basename "$TASK" .json)"
+if [[ "$PROMPT" == *PROMPT_review.md* ]]; then
+  echo "${FAKE_VERDICT:-VERDICT: merge}"; echo "Summary: looks fine."; exit 0
+fi
+SCEN="${FAKE_SCENARIO:-}"
+for pair in ${FAKE_PLAN:-}; do [[ "${pair%%=*}" == "$NAME" ]] && SCEN="${pair#*=}"; done
 commit() { git add -A && git commit -qm "$1"; }
-case "$FAKE_SCENARIO" in
+set_stories() { # set_stories <status> [notes] — "builds" the feature
+  jq --arg s "$1" --arg n "${2:-}" '.stories |= map(.status = $s | .notes = $n)' "$TASK" > "$TASK.new" && mv "$TASK.new" "$TASK"
+  echo "built" > "built-$NAME.txt"; commit "$NAME: $1"; echo "<promise>RALPH_COMPLETE</promise>"
+}
+LIMIT_FLAG="$FAKE_STATE/limit-$(basename "$PWD")"
+case "$SCEN" in
   good)       echo "extra" > src.txt; echo 'echo new' > tests/test_b.sh; commit "S1: good"
               echo "<promise>RALPH_COMPLETE</promise>" ;;
+  finish)     set_stories done ;;
+  finishblocked) set_stories blocked "Need the owner to pick a colour" ;;
   extend)     echo 'echo more' >> tests/test_a.sh; commit "S1: extend test"
               echo "<promise>RALPH_COMPLETE</promise>" ;;
   weaken)     sed -i.bak '/check two/d' tests/test_a.sh && rm -f tests/test_a.sh.bak; commit "S1: weaken" ;;
@@ -30,23 +51,31 @@ case "$FAKE_SCENARIO" in
   skip)       echo '@pytest.mark.skip' >> tests/test_a.sh; commit "S1: skip" ;;
   protected)  echo "changed" >> docs/SPEC.md; commit "S1: edit spec" ;;
   otherfeat)  echo "{}" > ralph/tasks/F2-other.json; commit "S1: other feature" ;;
-  owntask)    echo "{}" > ralph/tasks/F1-demo.json; echo "log" >> ralph/progress/F1-demo.md; commit "S1: own files"
-              echo "<promise>RALPH_COMPLETE</promise>" ;;
+  owntask)    echo "log" >> ralph/progress/F1-demo.md; set_stories done ;;
   breaks)     touch BROKEN; commit "S1: breaks tests" ;;
   dirty)      echo "leftover" > half-done.txt ;;
   stall)      echo "thinking, but committing nothing" ;;
   hang)       sleep 30 ;;
+  limit)      if [[ ! -f "$LIMIT_FLAG" ]]; then
+                touch "$LIMIT_FLAG"; echo "Claude usage limit reached. Resets at 5pm."; exit 1
+              fi
+              set_stories done ;;
+  limitforever) echo "Claude usage limit reached. Resets at 5pm."; exit 1 ;;
 esac
-EOF
+FAKE
 chmod +x "$WORK/bin/claude"
 
 # --- A small project for each scenario ----------------------------------------
+# new_project <folder name> [F2's dependsOnFeatures, default []]
 new_project() {
-  local p="$WORK/proj-$1"
+  local p="$WORK/proj-$1" deps="${2:-[]}"
   mkdir -p "$p/ralph/tasks" "$p/ralph/progress" "$p/ralph/hooks" "$p/tests" "$p/docs"
-  cp "$HERE/ralph/ralph.sh" "$HERE/ralph/harness.conf" "$HERE/ralph/PROMPT_build.md" "$p/ralph/"
+  cp "$HERE/ralph/ralph.sh" "$HERE/ralph/away.sh" "$HERE/ralph/lib.sh" "$HERE/ralph/harness.conf" \
+    "$HERE/ralph/PROMPT_build.md" "$HERE/ralph/PROMPT_review.md" "$p/ralph/"
   cp "$HERE/ralph/hooks/"*.sh "$p/ralph/hooks/"
-  echo '{"feature":"F1","branch":"ralph/F1-demo","stories":[]}' > "$p/ralph/tasks/F1-demo.json"
+  cp "$HERE/.gitignore" "$p/"
+  echo '{"feature":"F1","name":"Demo","branch":"ralph/F1-demo","dependsOnFeatures":["F0"],"stories":[{"id":"F1-S1","title":"First","status":"todo","notes":""}]}' > "$p/ralph/tasks/F1-demo.json"
+  echo '{"feature":"F2","name":"Next","branch":"ralph/F2-next","dependsOnFeatures":'"$deps"',"stories":[{"id":"F2-S1","title":"Second","status":"todo","notes":""}]}' > "$p/ralph/tasks/F2-next.json"
   echo "# log" > "$p/ralph/progress/F1-demo.md"
   echo "spec" > "$p/docs/SPEC.md"
   printf 'echo check one\necho check two\n' > "$p/tests/test_a.sh"
@@ -94,6 +123,8 @@ else
   echo "  skip — time limit test (no 'timeout' tool on this computer)"
 fi
 run_scenario good      6 "no test command set"          "refuses to start without a test command" TEST_CMD=
+run_scenario limit     0 "Usage limit reached. Waiting" "a usage limit makes the loop wait and retry" LIMIT_WAIT_MINUTES=0.01
+run_scenario limitforever 7 "still hitting a usage limit" "the loop gives up if the limit never lifts" LIMIT_WAIT_MINUTES=0.01 MAX_LIMIT_WAITS=1
 
 # --- The edit guard hook ----------------------------------------------------
 echo "Edit guard:"
@@ -116,6 +147,8 @@ guard block "$P/docs/SPEC.md"              "loop may not edit docs/"            
 guard block "$P/CLAUDE.md"                 "loop may not edit CLAUDE.md"                 "${LOOP[@]}"
 guard block "$P/.claude/settings.json"     "loop may not edit its own permissions"       "${LOOP[@]}"
 guard block "$P/ralph/harness.conf"        "loop may not edit the harness settings"      "${LOOP[@]}"
+guard block "$P/ralph/queue.txt"           "loop may not edit the away-mode queue"       "${LOOP[@]}"
+guard block "$P/ralph/reports/LATEST.md"   "loop may not write the away-mode report"     "${LOOP[@]}"
 guard block "$P/.env"                      "loop may not write the secrets file"         "${LOOP[@]}"
 guard block "/etc/passwd"                  "loop may not edit files outside the project" "${LOOP[@]}"
 guard block "$P/src/../docs/SPEC.md"       "'..' tricks are refused"                     "${LOOP[@]}"
@@ -125,6 +158,57 @@ printf -- '---\nactive: true\n---\nFollow ralph/PROMPT_build.md exactly. Task fi
 guard block "$P/docs/SPEC.md"              "plugin loop is detected and restricted too"
 guard allow "$P/ralph/progress/F1-demo.md" "plugin loop may edit its own progress log"
 guard block "$P/ralph/progress/F2-x.md"    "plugin loop may not edit other progress logs"
+
+# --- Away mode: queue, dependencies, review, report ----------------------------
+echo "Away mode:"
+# away <start branch> <F2's dependsOnFeatures> <queue lines> [env...]
+# Sets AWAY_DIR, AWAY_OUT (screen output) and AWAY_REPORT (the report).
+away() {
+  local start="$1" deps="$2" queue="$3"; shift 3
+  N=$((N + 1))
+  AWAY_DIR="$(new_project "$N-away" "$deps")"; AWAY_OUT="$WORK/out-$N.txt"
+  AWAY_REPORT="$AWAY_DIR/ralph/reports/LATEST.md"
+  (cd "$AWAY_DIR" && { [[ "$start" == main ]] || git switch -q -c "$start"; } &&
+    printf '%b' "$queue" > ralph/queue.txt && git add -A && git commit -qm queue &&
+    env PATH="$WORK/bin:$PATH" TEST_CMD="bash tests/run.sh" MIN_ROUND_SECONDS=0 MAX_STALLED_ROUNDS=2 "$@" \
+      bash ralph/away.sh >"$AWAY_OUT" 2>&1)
+}
+has() { # has <description> <text the report must contain>
+  if grep -qF -- "$2" "$AWAY_REPORT" 2>/dev/null; then ok "$1"; else
+    bad "$1 (report lacks \"$2\")"
+    sed 's/^/        /' "$AWAY_REPORT" 2>/dev/null | head -30; tail -8 "$AWAY_OUT" | sed 's/^/        /'
+  fi
+}
+lacks() { if grep -qF -- "$2" "$AWAY_REPORT" 2>/dev/null; then bad "$1 (report has \"$2\")"; else ok "$1"; fi; }
+BOTH='ralph/tasks/F1-demo.json 3\nralph/tasks/F2-next.json 3\n'
+
+away main '[]' "$BOTH" FAKE_SCENARIO=finish
+has   "two independent features: both complete"           "✅ complete after 1 rounds"
+has   "each feature is reviewed automatically"            "Review: **merge**"
+has   "a clean run needs nothing from you"                "Nothing — just review and merge"
+has   "each feature gets its own branch from main"        'Branch: `ralph/F2-next`, started from `main`'
+has   "story counts are reported"                         "Stories: 1 done"
+if [[ "$(git -C "$AWAY_DIR" branch --show-current)" == main ]]; then ok "returns to main at the end"; else bad "returns to main at the end"; fi
+
+away main '["F1"]' "$BOTH" FAKE_PLAN="F1-demo=stall F2-next=finish"
+has   "an unfinished feature is reported as stopped"      "F1 Demo (F1-demo): loop stopped"
+has   "a feature whose dependency isn't done is skipped"  "skipped because it depends on F1, which isn't finished yet"
+
+away main '["F1"]' "$BOTH" FAKE_SCENARIO=finish
+has   "a dependent feature builds on its dependency's branch" 'started from `ralph/F1-demo`'
+has   "...and you're told to merge that one first"        "merge that pull request first"
+
+away main '[]' 'ralph/tasks/F1-demo.json 3\n' FAKE_SCENARIO=finish FAKE_VERDICT="VERDICT: send back"
+has   "a 'send back' review is flagged for you"           "reviewer says **send back**"
+
+away main '[]' 'ralph/tasks/F1-demo.json 3\n' FAKE_SCENARIO=finishblocked
+has   "blocked stories are listed for you"                "blocked story F1-S1 — First: Need the owner to pick a colour"
+
+away claude/session '[]' "$BOTH" FAKE_PLAN="F1-demo=protected F2-next=finish"
+has   "on a session branch, a safety stop halts the queue" "every feature shares one branch"
+has   "...and the reason is in the report"                "Changed a protected file: docs/SPEC.md"
+lacks "...and nothing more is built"                      "## F2"
+lacks "...and the stopped work isn't reviewed"            "Review:"
 
 echo ""
 echo "Result: ${PASS} passed, ${FAIL} failed."

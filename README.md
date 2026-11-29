@@ -8,7 +8,7 @@ You write the spec and approve the results; automated loops do the building in s
 2. **Plan:** a fresh session turns the spec into small stories, one task file per feature in `ralph/tasks/`. *Prompt 2.*
 3. **Check:** another fresh session critiques the stories before anything runs. *Prompt 3.*
 4. **Loop:** each feature runs as a Ralph loop on its own branch — one story per round, tests must pass before each commit, stops when done or at the round limit. Features in different work zones can run in parallel. *Prompt 4.*
-5. **Review:** a fresh reviewer checks the pull request (including for tampered tests); you decide whether to merge. *Prompt 5.*
+5. **Review:** a fresh reviewer checks the pull request (including for tampered tests); you decide whether to merge. *Prompt 5* — or automatically in away mode, which runs several features in a row and leaves you one report. *Prompts 4 (option C) and 14.*
 6. **Unblock & wrap up:** answer blocked stories, merge, promote lessons into `CLAUDE.md`. *Prompts 6–7.*
 7. **Improve:** between feature cycles, an improvement loop surveys the code, gets each idea independently reviewed, tests, and implements the approved ones. *Prompt 13.*
 
@@ -30,7 +30,12 @@ All prompts are in `docs/PROMPTS.md`.
 | `ralph/PROMPT_improve.md` | Improvement loop: suggest → review → test → implement | — |
 | `ralph/tasks/*.json` | One file per feature: its stories and their status | Planning + that feature's loop |
 | `ralph/progress/*.md` | One append-only log per feature | That feature's loop |
-| `ralph/ralph.sh` | Loop script (terminal option) — checks every round itself | — |
+| `ralph/ralph.sh` | Loop script (terminal option) — checks every round itself, waits out usage limits | — |
+| `ralph/away.sh` | Away mode: runs the features in `ralph/queue.txt` in order, reviews each, writes a report | — |
+| `ralph/queue.txt` | The list of loops away mode runs | You |
+| `ralph/PROMPT_review.md` | Instructions for away mode's automatic reviewer | — |
+| `ralph/lib.sh` | Small helpers shared by the two scripts | — |
+| `ralph/reports/` | Away-mode reports (`LATEST.md`) and reviews — not saved in git | Away mode |
 | `ralph/harness.conf` | Loop settings: test command, time limits, which files are tests | You + interactive sessions |
 | `ralph/hooks/` | Edit guard: stops loops editing files they mustn't touch | — |
 | `ralph/tests/test-harness.sh` | Self-test for the loop script and edit guard | — |

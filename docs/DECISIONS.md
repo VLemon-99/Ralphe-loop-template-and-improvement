@@ -2,6 +2,12 @@
 
 > One entry per meaningful choice, newest at the top. This stops future sessions and loop rounds from quietly undoing past decisions. Loop rounds don't edit this file — they record proposals in their progress log, and an interactive session adds them here after review.
 
+## 2026-11-29 — Away mode: queue, automatic review, report
+- **Decision:** `ralph/away.sh` runs the loops listed in `ralph/queue.txt` in order, skips a feature whose dependencies aren't finished, has a fresh read-only session review each result, and writes one report (`ralph/reports/LATEST.md`) with a "Needs you" list. Loops wait out usage limits instead of stopping.
+- **Why:** To use time away productively: several features get built and pre-reviewed, and you come back to one short list of decisions instead of digging through logs.
+- **Alternatives considered:** Running features in parallel (more conflicts, harder to follow — parallel loops stay a manual choice); having the reviewer fix problems itself (rejected — review stays independent and read-only, and merging stays with the owner).
+- **Revisit if:** The queue often skips features for dependency reasons — plan smaller, independent features.
+
 ## 2026-11-29 — Loop harness checks work instead of trusting the agent
 - **Decision:** `ralph/ralph.sh` runs the test suite itself after every round, checks that no existing test was weakened or removed and no protected file changed, and enforces a time limit per round and a stop after 2 rounds without commits. A hook (`ralph/hooks/guard-edits.sh`) blocks loop rounds from editing planning docs, settings, harness files and other features' files. Settings live in `ralph/harness.conf`.
 - **Why:** Rules written only in the prompt can be broken or forgotten. Unattended loops need checks a program enforces, so a bad round stops the loop instead of being built on.

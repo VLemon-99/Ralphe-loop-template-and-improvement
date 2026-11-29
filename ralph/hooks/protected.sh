@@ -20,7 +20,7 @@ ralph_protected_reason() {
       echo "planning documents are only changed in interactive sessions" ;;
     .claude/* | .git/*)
       echo "it holds the agent's own settings and safety rules" ;;
-    ralph/ralph.sh | ralph/harness.conf | ralph/PROMPT_* | ralph/hooks/* | ralph/tests/*)
+    ralph/ralph.sh | ralph/away.sh | ralph/lib.sh | ralph/harness.conf | ralph/queue.txt | ralph/PROMPT_* | ralph/hooks/* | ralph/tests/* | ralph/reports/*)
       echo "it is part of the loop harness" ;;
     ralph/tasks/* | ralph/progress/*)
       base="${p##*/}"; base="${base%.*}"

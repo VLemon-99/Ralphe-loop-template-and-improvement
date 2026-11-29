@@ -57,10 +57,25 @@ When it stops, the last lines of the output say why ("LOOP STOPPED — …"). It
 
 **Round limit rule of thumb:** number of stories × 1.5, rounded up. Always set one.
 
+**Option C — away mode (several features in a row, while you're away).** List the loops in `ralph/queue.txt`, one per line, in dependency order:
+
+```
+ralph/tasks/F1-csv-upload.json 15
+ralph/tasks/F2-dashboard.json 20
+```
+Then run:
+
+```
+./ralph/away.sh
+```
+For each feature it checks the features it depends on are finished (and skips it, saying why, if not), runs the loop script with all its checks, then has a fresh **read-only reviewer** check the result (`ralph/PROMPT_review.md`). If a round hits a usage limit, the loop waits (30 minutes by default) and carries on instead of quitting. At the end you get one report: `ralph/reports/LATEST.md` — what got done, the reviewer's verdict on each feature, and a **Needs you** list at the top. Read it with prompt 14.
+
+Branches: started from `main`, each feature gets its own branch and pull request (a feature that depends on an unmerged one is built on top of it, and the report tells you to merge that one first). Started on any other branch — e.g. a cloud session's own branch — all features are built one after another on that branch, in one pull request. Needs `jq` (Mac: `brew install jq`). The reviewer runs the tests itself, so the test command must be in the `allow` list in `.claude/settings.json`.
+
 ---
 
 ## 5. Review a loop's pull request
-In a **fresh** session.
+In a **fresh** session. (Away mode does this automatically — see its report.)
 
 > You are reviewing, not building. Read `CLAUDE.md`, `docs/SPEC.md`, `docs/ARCHITECTURE.md`, `docs/DECISIONS.md`, the task file `[ralph/tasks/F1-...json]` and its progress log. Then review this branch's changes compared with `main`. Check specifically:
 > 1. Every story marked `done` really meets its acceptance criteria — run the tests yourself.
@@ -149,3 +164,10 @@ Goes through the existing code on its own: proposes improvements (features, arch
 **Afterwards:** review the pull request with prompt 5, decide on the proposals it lists (approved ones go into `docs/SPEC.md` and get planned with prompt 2), then run prompt 7.
 
 Don't run this in parallel with feature loops unless Focus is a single zone no other loop is touching.
+
+---
+
+## 14. Read the away report
+When you're back after running away mode.
+
+> Read `ralph/reports/LATEST.md` and the review files it links. In plain language: what got built, what didn't and why. Then go through each item under "Needs you" one at a time — explain what happened, give your recommended answer, and wait for my decision. For blocked stories, follow prompt 6 once I've answered. Don't merge anything.

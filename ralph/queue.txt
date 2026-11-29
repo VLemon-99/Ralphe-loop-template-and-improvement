@@ -1,0 +1,9 @@
+# Away-mode queue: the loops ralph/away.sh runs, in order, one per line.
+#   <task file> [round limit] [prompt file] [extra settings]
+# Lines starting with # are ignored. Put features in dependency order — a
+# feature whose dependencies aren't finished is skipped (the report says why).
+#
+# Examples (remove the # to use):
+# ralph/tasks/F1-csv-upload.json 15
+# ralph/tasks/F2-dashboard.json 20
+# ralph/tasks/IMPROVE-2026-12-01.json 12 ralph/PROMPT_improve.md Mode: safe. Max: 5. Focus: all

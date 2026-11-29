@@ -29,5 +29,6 @@ build/
 
 # Ralph loops — local run logs and loop-plugin state
 ralph/logs/
+ralph/reports/
 .claude/*.local.md
 .claude/settings.local.json
